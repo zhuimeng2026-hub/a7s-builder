@@ -118,7 +118,9 @@ template/scripts/resources.mjs:193
 | 推送 18 个 tag 到 fork | **不做**（用户指令）。本地 tag 已就位，远端仍为 0 |
 | 真正生成项目到 `D:\GitRepos\demo-product` | 未做（只跑了 `--plan`） |
 | `pnpm install` / `pnpm dev` / 跑测试 | 未做 |
-| 联网验证 `cf@1.0.0` 是否官方 CLI、lockfile 能否安装 | 未做 |
+| 联网验证 `cf@1.0.0` 是否官方 CLI | 部分完成：`npm view cf@1.0.0` 确认这是**真实存在的 npm 包**（带 `integrity`、`bin`、`engines: ^22.23.0 || ^24.22.0 || ^26.12.0`、依赖 `@cloudflare/config` + `miniflare`）。是否官方发布者仍需看 registry 元数据或 Cloudflare 文档 |
+| 7 个锁定精确版本是否真实存在 | ✅ **已完成**：`npm view` 逐个查过，全部存在（`react 19.2.7`、`vite 8.4.2`、`cf 1.0.0`、`@tanstack/react-start 1.170.1`、`@biomejs/biome 2.6.11`、`@playwright/test 1.62.0`、`@waffo/pancake-ts 0.30.0`，最后者 `dist-tags.latest` 即 `0.30.0`） |
+| 实际跑一次 `pnpm install --frozen-lockfile` | 未做（需要联网 + 下载，未在授权范围内） |
 
 ## 验证脚本留存
 
