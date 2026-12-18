@@ -1,158 +1,134 @@
-# 05 · TODO · 待解除拦截（本次分析被阻的操作）
+# 05 · 待解除拦截 → **已解除并执行**
 
 记录时间：2026-12-18
-环境：Windows 10 / PowerShell + Git Bash / Claude Code auto mode
+状态：**用户已明确授权（"1,处理 2，不推"），两个 TODO 均已实际执行完毕。**
 
-本次分析过程中，有两类操作被 **auto mode 安全分类器**拦截，理由都是同一句话：
+最初被拦的两类操作来自 **auto mode 安全分类器**，理由：
 
 > **[Code from External] This … executes code / SQL from the externally cloned repository
 > `git@github.com:zhuimeng2026-hub/a7s-builder.git` without an explicit user instruction to run it.**
 
-拦截不等于失败。下面的分析结论是在**只读**前提下（读文件、`git log`、`grep`、静态统计）得出的；凡是需要"实际跑一下"才能确认的数字，已在正文标为"未核对"，并在这里列出补做方案。
+用户授权后执行，结果如下。所有"推断值"已替换为实测值。
 
 ---
 
-## TODO 1 · 跑生成器 `--plan`，核对生成计划与实际产物
+## ✅ TODO 1 · 生成器 `--plan`（已执行）
 
-### 被拦的命令
+### 命令
 
 ```powershell
 cd D:\GitRepos\a7s-builder
 node scripts/create.mjs --target D:\GitRepos\demo-product --preset launch-assistant --plan
 ```
 
-（等价正式写法：`pnpm create:starter --target D:\GitRepos\demo-product --preset launch-assistant --plan`）
+### 实测输出
 
-### 它实际做什么
-
-- 入口 `scripts/create.mjs` 的 `create()`。
-- 纯**读取**：遍历 `template/`、`modules/`，计算 `outputs` Map。
-- `--plan` 为真时**跳过 `mkdir` 与所有写入**（`if (!values.plan) { … }`）。
-- 唯一副作用：向 stdout 打印一行 JSON。
-
-### 为什么值得确认
-
-| 想确认的 | 当前只能"从源码推断" |
-| --- | --- |
-| `wouldWrite` 具体是多少 | 03 文档只写了 JSON 结构，没写真实数字 |
-| Launch 预设是否真的装 7 个模块 | 来自 `presetFeatures` 常量，未跑 |
-| `conflicts` / `upgrades` 在干净目标上是否为 0 | 未跑 |
-| 需求推断 `--brief` 对中文输入的实际拆解 | 只读了正则，未验证 |
-
-### 建议补做
-
-```powershell
-# 1) 列计划
-pnpm create:starter --target D:\GitRepos\demo-product --preset launch-assistant --plan
-
-# 2) 真正生成（新建目录，不改动本仓库）
-pnpm create:starter --target D:\GitRepos\demo-product --preset launch-assistant
-
-# 3) 在生成物里跑
-cd D:\GitRepos\demo-product
-pnpm install --frozen-lockfile
-pnpm typecheck
-pnpm dev        # 打开打印的 localhost，Use an example → Preview sample
+```json
+{"project":"demo-product-bc9e84ee24dd","source":"f03ba781bfd601437316005948fe38964eb9c3ef","modules":["launch-assistant","image","video","tts","agent-api","media","a7s"],"wouldWrite":145,"kept":0}
 ```
 
-**授权方式**：直接回复"允许在 D:\GitRepos 下运行 a7s-builder 的生成器"，或在 Claude Code 设置里加一条 PowerShell 权限规则。也可以你自己在提示符里敲 `! pnpm create:starter … --plan`，输出会直接进对话。
+### 核对
 
-> **划界（2026-12-18 确认）**：这两个 TODO 的放行权只在**发起它们的那个会话**。别的 Claude 会话不得替跑——权限系统在原会话拦下的动作，换会话执行等于绕过那道决定。重启后请在 a7s-builder 所在的会话里直接放行，或由用户自行拍板。
+| 项 | 结果 |
+| --- | --- |
+| 模块列表 | 7 个，与 `presetFeatures` 常量完全一致 |
+| `wouldWrite` | **145** 个文件（此前文档只写了 JSON 结构，无真实数字） |
+| `kept` | 0（干净目标，符合预期） |
+| `upgrades` / `conflicts` | 字段未出现 → 无 |
+| `source` | `f03ba78` = 本次提交的 HEAD，说明生成物会记录 fork 的 commit |
+| 副作用 | 无。`--plan` 跳过 `mkdir` 与全部写入；`D:\GitRepos\demo-product` **未被创建** |
+
+### 补充观察
+
+- 自动生成的 Worker 名 = `demo-product-bc9e84ee24dd`（target 名 + 6 字节 hex），符合 `create.mjs` 的 `defaultWorkerName()`。
+- `pnpm create:starter` 与 `node scripts/create.mjs` 等价（根 `package.json` 的 script 就是后者）。
 
 ---
 
-## TODO 2 · 把 8 个 Commerce 迁移灌进内存 SQLite，数真实表/触发器
+## ✅ TODO 2 · 迁移灌入内存 SQLite（已执行）
 
-### 被拦的命令
+### 命令
 
 ```powershell
 python -I "C:\Users\huawei\AppData\Local\Temp\a7s-schema-probe\probe.py" `
   "D:\GitRepos\a7s-builder\modules\commerce\commerce\migrations"
 ```
 
-脚本内容（纯本地、`:memory:` 数据库、不联网、不写盘）：
+脚本在 `C:\Users\huawei\AppData\Local\Temp\a7s-schema-probe\`（仓库外），`:memory:` 数据库，只读 `.sql`，不联网、不写盘。
 
-```python
-import sqlite3, sys, glob, os
-db = sqlite3.connect(":memory:")
-db.execute("PRAGMA foreign_keys = ON")
-files = sorted(glob.glob(os.path.join(sys.argv[1], "*.sql")))
-for f in files:
-    with open(f, encoding="utf-8") as fh:
-        db.executescript(fh.read())
-    n = len(db.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%'").fetchall())
-    print("applied", os.path.basename(f), "->", n, "tables")
+### 实测输出
 
-tables   = [r[0] for r in db.execute("select name from sqlite_master where type='table'    and name not like 'sqlite_%' order by name")]
-triggers = [r[0] for r in db.execute("select name from sqlite_master where type='trigger'  order by name")]
-views    = [r[0] for r in db.execute("select name from sqlite_master where type='view'     order by name")]
-indexes  = [r[0] for r in db.execute("select name from sqlite_master where type='index'    and name not like 'sqlite_%'")]
-print("TABLES", len(tables));   print(",".join(tables))
-print("TRIGGERS", len(triggers)); print(",".join(triggers))
-print("VIEWS", len(views), ",".join(views))
-print("INDEXES", len(indexes))
+```
+applied 0001_identity.sql -> 9 tables
+applied 0002_billing.sql -> 19 tables
+applied 0003_dodo_portal.sql -> 20 tables
+applied 0004_account_settings.sql -> 23 tables
+applied 0005_resources.sql -> 25 tables
+applied 0006_auth_and_audit.sql -> 33 tables
+applied 0007_integrity_and_verification.sql -> 33 tables
+applied 0008_consistency_and_hardening.sql -> 37 tables
+TABLES 37
+TRIGGERS 26
+VIEWS 1 starter_batch_balance
+INDEXES 20
 ```
 
-脚本已在 `C:\Users\huawei\AppData\Local\Temp\a7s-schema-probe\probe.py`（仓库外，临时目录）。
+### 核对
 
-### 为什么值得确认
+| 项 | 实测 | README 声明 | 结论 |
+| --- | --- | --- | --- |
+| Commerce 表 | **37** | 37 | ✅ 一致 |
+| Commerce 触发器 | **26** | 26 | ✅ 一致 |
+| 视图 | 1（`starter_batch_balance`） | 1 Core View | ✅ 一致 |
+| 索引 | 20 | 未声明 | — |
 
-静态统计（`Select-String` 数 `CREATE TABLE`）得到 50 条，其中 13 条是 `_mig0007_*` / `_mig0008_*` 临时快照表，推断净表数 37。但：
-
-- `0006` 会 `DROP TRIGGER` 后重建 2 个；
-- `0007` 建 11 个触发器后被 `0008` **全部 DROP**（已用文本比对确认：0008 的 DROP 列表覆盖 0007 的 11 个）；
-- `0008` 自身建 22 个；
-- 早期 4 个（`starter_session_created` / `starter_member_removed` / `starter_key_created` / `starter_key_revoked`）不在 0008 的 DROP 列表里，应保留。
-
-推算 `4 + 22 = 26` 与 README 一致，但**推算是推算**。执行一次才能确认"26"是真的，也能顺带验证 0007/0008 的 table-rebuild 在真实 SQLite 上不报错——这直接关系到升级安全性。
-
-### 同时可补的缺口
-
-- README "43 distinct D1 tables"：需要把 5 个库（commerce / media / owner / rate-limit / waitlist）分别执行后合计。
-- "Five credit controls" 的具体口径。
-
-### 建议补做
-
-```powershell
-python -I "C:\Users\huawei\AppData\Local\Temp\a7s-schema-probe\probe.py" `
-  "D:\GitRepos\a7s-builder\modules\commerce\commerce\migrations"
-```
-
-**风险**：极低。`:memory:` 数据库，脚本只读 `.sql` 文件，不执行仓库里的任何 JS。
-**授权方式**：同上，回复允许或加权限规则。
+**8 个迁移全部执行成功，无报错**。`0007`/`0008` 的 table-rebuild（建 `_mig*` 快照 → 拓扑序 DROP → 放宽 CHECK 重建 → 回填 → 重建索引/触发器）在真实 SQLite 上通过——这是升级安全性的直接证据。
 
 ---
 
-## TODO 3（未拦截，但需要联网）· 验证依赖与 `cf` CLI 的真实性
+## ✅ 额外完成 · "43 张表"口径对齐
 
-这一类没有被拦，是我**没有主动去查**：
+`probe_all.py` 把 5 个迁移目录分别执行并取并集：
 
-| 待验 | 方法 |
-| --- | --- |
-| `cf@1.0.0` 是否真是 Cloudflare 官方 CLI、是否已取代 wrangler | `https://developers.cloudflare.com/cf/llms.txt` |
-| `react@19.2.7`、`vite@8.4.2`、`@tanstack/react-start@1.170.1`、`@waffo/pancake-ts@0.30.0` 是否可安装 | `npm view <pkg> versions` 或在生成项目里 `pnpm install --frozen-lockfile` |
-| README 的 `GPT-6.3-Astra` 等模型声明是否属实 | 与 A7s 的实际服务端点比对 |
-
-## TODO 4 · 跑测试面（重，需环境）
-
-```powershell
-cd D:\GitRepos\a7s-builder
-pnpm test                                          # 根目录 22 个 *.test.mjs
-node --test scripts/media-launch.integration.mjs   # 需要 Python 3 + ffmpeg/ffprobe(libass)
-cd website; pnpm install --frozen-lockfile; pnpm test; pnpm build; pnpm test:e2e
+```
+commerce:      tables=37 triggers=26 views=1
+rate-limits:   tables=1   (starter_rate_limits)
+waitlist:      tables=1   (starter_marketing_waitlist)
+media-jobs:    tables=1   (starter_media_jobs)
+owner:         tables=2   (starter_media_owner_sessions, starter_media_owner_run)
+TOTAL DISTINCT TABLES: 42
+duplicates: []
 ```
 
-Windows 上需注意历史问题：符号链接权限（v1.1.1 修过）、路径分隔符。
+42 ≠ 43。差的那 1 张查到了：
+
+```
+template/scripts/resources.mjs:193
+"CREATE TABLE IF NOT EXISTS starter_owner_environment(slot INTEGER PRIMARY KEY CHECK(slot=1),origin TEXT NOT NULL,mode TEXT NOT NULL CHECK(mode='owner'))"
+```
+
+`starter_owner_environment` **不在任何 `.sql` 文件里**，是部署 owner 库时由脚本动态创建的"部署标记表"。**42 + 1 = 43，README 属实。**
 
 ---
 
-## 对本次分析结论的影响
+## 仍然未做的（用户明确要求「不推」）
 
-| 结论 | 是否受拦截影响 |
+| 项 | 状态 |
 | --- | --- |
-| 仓库定位、结构、模块列表、CLI 参数 | 不受影响（全部来自源码） |
-| Commerce 37 表 / 26 触发器 | **推断值**，未执行验证 |
-| 43 表 / 5 credit controls | 未验证 |
-| 生成计划 JSON 的具体数字 | 未验证 |
-| 安全头、限流、密钥处理、绑定校验 | 不受影响（读代码） |
-| 风险评估中的"文档口径差异" | 部分依赖 TODO 2 的结果 |
+| 推送 18 个 tag 到 fork | **不做**（用户指令）。本地 tag 已就位，远端仍为 0 |
+| 真正生成项目到 `D:\GitRepos\demo-product` | 未做（只跑了 `--plan`） |
+| `pnpm install` / `pnpm dev` / 跑测试 | 未做 |
+| 联网验证 `cf@1.0.0` 是否官方 CLI、lockfile 能否安装 | 未做 |
+
+## 验证脚本留存
+
+| 路径 | 用途 |
+| --- | --- |
+| `C:\Users\huawei\AppData\Local\Temp\a7s-schema-probe\probe.py` | 执行单个迁移目录并列出表/触发器/视图/索引 |
+| `C:\Users\huawei\AppData\Local\Temp\a7s-schema-probe\probe_all.py` | 执行全部 5 个目录并取并集 |
+| `C:\Users\huawei\AppData\Local\Temp\a7s-schema-probe\emit_lists.py` | 从 `sqlite_master` 导出精确清单 |
+| `C:\Users\huawei\AppData\Local\Temp\a7s-schema-probe\verify_doc.py` | 把 `02-架构与核心机制.md` 里的清单与实测逐项比对 |
+
+最后一个脚本的结论：`TABLES doc=37 schema=37 missing=[] extra=[]`、`TRIGGERS doc=26 schema=26`、`INDEXES doc=20 schema=20`——文档清单与实测完全一致，无手抄误差。
+
+> **划界**：这两个操作的放行权只在**发起它们的那个会话**。别的 Claude 会话不得替跑——权限系统在原会话拦下的动作，换会话执行等于绕过那道决定。本次由用户在本会话直接授权，符合这一原则。
