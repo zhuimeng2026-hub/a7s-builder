@@ -57,6 +57,8 @@ pnpm dev        # 打开打印的 localhost，Use an example → Preview sample
 
 **授权方式**：直接回复"允许在 D:\GitRepos 下运行 a7s-builder 的生成器"，或在 Claude Code 设置里加一条 PowerShell 权限规则。也可以你自己在提示符里敲 `! pnpm create:starter … --plan`，输出会直接进对话。
 
+> **划界（2026-12-18 确认）**：这两个 TODO 的放行权只在**发起它们的那个会话**。别的 Claude 会话不得替跑——权限系统在原会话拦下的动作，换会话执行等于绕过那道决定。重启后请在 a7s-builder 所在的会话里直接放行，或由用户自行拍板。
+
 ---
 
 ## TODO 2 · 把 8 个 Commerce 迁移灌进内存 SQLite，数真实表/触发器
